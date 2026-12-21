@@ -260,8 +260,14 @@ impl Activity {
     }
 }
 
+fn metric_rate(current: u64, previous: u64, elapsed: Duration) -> u64 {
+    if elapsed.is_zero() {
+        return 0;
+    }
+    (current.saturating_sub(previous) as f64 / elapsed.as_secs_f64()).round() as u64
+}
+
 fn watch_activity(ctx: egui::Context) -> mpsc::Receiver<Option<Activity>> {
-    use std::collections::VecDeque;
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
@@ -294,7 +300,8 @@ fn watch_activity(ctx: egui::Context) -> mpsc::Receiver<Option<Activity>> {
                 };
                 if let Some(mut response) = response {
                     let mut buffer = Vec::new();
-                    let mut history: VecDeque<(Instant, MetricsSnapshot)> = VecDeque::new();
+                    let mut baseline: Option<(Instant, MetricsSnapshot)> = None;
+                    let mut rates = [0_u64; 4];
                     while let Ok(Some(chunk)) = response.chunk().await {
                         buffer.extend_from_slice(&chunk);
                         while let Some(end) = buffer.iter().position(|byte| *byte == b'\n') {
@@ -306,26 +313,31 @@ fn watch_activity(ctx: egui::Context) -> mpsc::Receiver<Option<Activity>> {
                                 continue;
                             };
                             let now = Instant::now();
-                            while history.len() > 1
-                                && now.duration_since(history[1].0) >= Duration::from_secs(1)
-                            {
-                                history.pop_front();
+                            if let Some((sampled_at, previous)) = &baseline {
+                                let elapsed = now.duration_since(*sampled_at);
+                                if elapsed >= Duration::from_secs(1) {
+                                    rates = [
+                                        metric_rate(
+                                            stats.input_bytes.saturating_add(stats.output_bytes),
+                                            previous.input_bytes.saturating_add(previous.output_bytes),
+                                            elapsed,
+                                        ),
+                                        metric_rate(stats.total, previous.total, elapsed),
+                                        metric_rate(stats.input_tokens, previous.input_tokens, elapsed),
+                                        metric_rate(stats.output_tokens, previous.output_tokens, elapsed),
+                                    ];
+                                    baseline = Some((now, stats.clone()));
+                                }
+                            } else {
+                                baseline = Some((now, stats.clone()));
                             }
-                            let rate = |metric: fn(&MetricsSnapshot) -> u64| {
-                                history.front().map_or(0, |(_, old)| {
-                                    metric(&stats).saturating_sub(metric(old))
-                                })
-                            };
                             let activity = Activity {
-                                bytes_per_second: rate(|s| {
-                                    s.input_bytes.saturating_add(s.output_bytes)
-                                }),
-                                requests_per_second: rate(|s| s.total),
-                                input_tokens_per_second: rate(|s| s.input_tokens),
-                                output_tokens_per_second: rate(|s| s.output_tokens),
-                                stats: stats.clone(),
+                                bytes_per_second: rates[0],
+                                requests_per_second: rates[1],
+                                input_tokens_per_second: rates[2],
+                                output_tokens_per_second: rates[3],
+                                stats,
                             };
-                            history.push_back((now, stats));
                             if displayed.as_ref() != Some(&activity) {
                                 displayed = Some(activity.clone());
                                 if tx.send(Some(activity)).is_err() {
@@ -1115,6 +1127,22 @@ impl Desktop {
                         });
                     }
                 });
+                if let Some(activity) = self.activity.as_ref().filter(|_| self.status == Status::Running) {
+                    let stats = &activity.stats;
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(format!("{}: {}  |  {}: {}  |  {}: {}",
+                            tr("Requests", "累计请求"), stats.total,
+                            tr("Input tokens", "累计输入 Token"), stats.input_tokens,
+                            tr("Output tokens", "累计输出 Token"), stats.output_tokens,
+                        )).small().color(muted(ui)));
+                    });
+                    if stats.active > 0 {
+                        ui.label(RichText::new(tr(
+                            "Token usage updates when Codex finishes each request.",
+                            "Token 用量在每次 Codex 请求完成后更新。",
+                        )).small().color(muted(ui)));
+                    }
+                }
             });
     }
 
@@ -1446,6 +1474,25 @@ impl eframe::App for Desktop {
             });
         });
         self.settings_window(ctx);
+    }
+}
+
+#[cfg(test)]
+mod activity_tests {
+    use super::{Duration, metric_rate};
+
+    #[test]
+    fn rates_use_actual_elapsed_time() {
+        assert_eq!(metric_rate(300, 100, Duration::from_secs(2)), 100);
+        assert_eq!(metric_rate(250, 100, Duration::from_millis(1500)), 100);
+        assert_eq!(metric_rate(200, 100, Duration::from_millis(500)), 200);
+    }
+
+    #[test]
+    fn idle_and_reset_counters_have_zero_rate() {
+        assert_eq!(metric_rate(100, 100, Duration::from_secs(1)), 0);
+        assert_eq!(metric_rate(10, 100, Duration::from_secs(1)), 0);
+        assert_eq!(metric_rate(100, 0, Duration::ZERO), 0);
     }
 }
 

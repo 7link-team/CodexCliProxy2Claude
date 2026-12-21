@@ -420,3 +420,50 @@ pub fn apply_config(config: &crate::Config) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "Requires a registered, running service on a disposable CI runner"]
+    fn configuration_lifecycle() -> Result<()> {
+        ensure_ci()?;
+        anyhow::ensure!(status()? == Status::Running, "Service must be running");
+        let original = crate::load_config()?;
+        let token_path = crate::data_dir()?.join("service-control-token");
+        let initial_token = std::fs::read_to_string(&token_path)?;
+
+        apply_config(&original)?;
+        assert_eq!(std::fs::read_to_string(&token_path)?, initial_token);
+        assert!(crate::load_config()? == original);
+        assert!(status()? == Status::Running);
+
+        let mut changed = original.clone();
+        changed.concurrency += 1;
+        apply_config(&changed)?;
+        let changed_token = std::fs::read_to_string(&token_path)?;
+        assert_ne!(changed_token, initial_token);
+        assert!(crate::load_config()? == changed);
+        assert!(status()? == Status::Running);
+
+        let mut invalid = changed.clone();
+        invalid.codex = tempfile::tempdir()?.path().join("missing-codex");
+        assert!(apply_config(&invalid).is_err());
+        assert!(crate::load_config()? == changed);
+        assert!(status()? == Status::Running);
+        assert_ne!(std::fs::read_to_string(&token_path)?, changed_token);
+
+        apply_config(&original)?;
+        assert!(crate::load_config()? == original);
+        Ok(())
+    }
+
+    fn ensure_ci() -> Result<()> {
+        anyhow::ensure!(
+            std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true"),
+            "This test requires a disposable GitHub Actions runner"
+        );
+        Ok(())
+    }
+}

@@ -3,3 +3,5 @@
 
 /packaging/__pycache__/
 /release-assets/
+/regression-results/
+/tests/__pycache__/

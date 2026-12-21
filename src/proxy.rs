@@ -143,8 +143,7 @@ async fn metrics_stream(State(state): State<Arc<App>>, headers: HeaderMap) -> Re
     let mut shutdown = state.shutdown.subscribe();
     let stream = async_stream::stream! {
         if *shutdown.borrow() { return; }
-        let mut recent_until = Instant::now();
-        let mut interval = tokio::time::interval(Duration::from_millis(100));
+        let mut interval = tokio::time::interval(Duration::from_secs(1));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let initial = metrics.borrow_and_update().clone();
         yield Ok::<_, Infallible>(Event::default().json_data(initial).unwrap());
@@ -153,15 +152,12 @@ async fn metrics_stream(State(state): State<Arc<App>>, headers: HeaderMap) -> Re
                 _ = shutdown.changed() => break,
                 result = metrics.changed() => {
                     if result.is_err() { break; }
-                    recent_until = Instant::now() + Duration::from_millis(1100);
                     let snapshot = metrics.borrow_and_update().clone();
                     yield Ok(Event::default().json_data(snapshot).unwrap());
                 }
                 _ = interval.tick() => {
-                    if Instant::now() <= recent_until {
-                        let snapshot = metrics.borrow().clone();
-                        yield Ok(Event::default().json_data(snapshot).unwrap());
-                    }
+                    let snapshot = metrics.borrow_and_update().clone();
+                    yield Ok(Event::default().json_data(snapshot).unwrap());
                 }
             }
         }
