@@ -68,16 +68,26 @@ jobs:
         run: cargo test --locked --features desktop --target ${{ matrix.target }} --all-targets
       - name: Published portable CLI upgrade
         if: success() || failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python -I tests/release_regression.py cli
       - name: Published installer regression
         if: success() || failure()
         run: python -I tests/release_regression.py package
       - name: Published desktop upgrade and service recovery (Windows and macOS)
         if: (success() || failure()) && runner.os != 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python -I tests/release_regression.py desktop
       - name: Published desktop upgrade and service recovery (Linux)
         if: (success() || failure()) && runner.os == 'Linux'
-        run: xvfb-run -a -s '-screen 0 1280x900x24' python -I tests/release_regression.py desktop
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+          systemctl --user list-units --no-pager > /dev/null
+          xvfb-run -a -s '-screen 0 1280x900x24' python -I tests/release_regression.py desktop
       - name: Upload regression evidence
         if: always()
         uses: actions/upload-artifact@v4

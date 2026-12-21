@@ -62,7 +62,11 @@ def version(executable, expected):
 
 def latest_release():
     url = f'https://api.github.com/repos/{REPOSITORY}/releases/latest'
-    request = urllib.request.Request(url, headers={'User-Agent': 'release-regression'})
+    headers = {'User-Agent': 'release-regression'}
+    token = os.environ.get('GH_TOKEN')
+    if token:
+        headers['Authorization'] = 'Bearer ' + token
+    request = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(request, timeout=30) as response:
         latest = json.load(response)['tag_name']
     assert latest == EXPECTED, f'Updater uses latest release {latest}, expected {EXPECTED}'
@@ -138,7 +142,7 @@ def processes(executable, service):
         try:
             path = process.info['exe']
             args = process.info['cmdline'] or []
-            if path and os.path.normcase(path) == os.path.normcase(str(executable)) and ('--serve' in args) == service:
+            if path and os.path.normcase(os.path.realpath(path)) == os.path.normcase(os.path.realpath(executable)) and ('--serve' in args) == service:
                 matches.append(process)
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
@@ -164,7 +168,7 @@ def start(executable, *args):
 
 def unregister_service():
     if WINDOWS:
-        script = "$t=Get-ScheduledTask -TaskName 'CodexCliProxy2Claude' -ErrorAction SilentlyContinue; if ($t) { if ($t.State -eq 'Running') { Stop-ScheduledTask -TaskName $t.TaskName }; Unregister-ScheduledTask -TaskName $t.TaskName -Confirm:$false }"
+        script = "$ErrorActionPreference='Stop'; $t=Get-ScheduledTask | Where-Object { $_.TaskName -eq 'CodexCliProxy2Claude' }; if ($t) { if ($t.State -eq 'Running') { Stop-ScheduledTask -TaskName $t.TaskName }; Unregister-ScheduledTask -TaskName $t.TaskName -Confirm:$false }; exit 0"
         run('powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script)
     elif MACOS:
         target = f'gui/{os.getuid()}/com.codexcliproxy.claude'
@@ -251,8 +255,14 @@ def desktop(directory):
         unregister_service()
         if not WINDOWS and not MACOS:
             window_manager = start('openbox')
-        process = start(executable)
-        wait_for('desktop startup and registered service', lambda: health(base, PREVIOUS), timeout=90)
+        with (RESULTS / 'desktop-output.log').open('wb') as log:
+            process = subprocess.Popen([str(executable)], stdout=log, stderr=subprocess.STDOUT,
+                                       **({'creationflags': subprocess.CREATE_NO_WINDOW} if WINDOWS else {}))
+        def original_service_ready():
+            assert process.poll() is None, f'Desktop exited with code {process.returncode}'
+            return health(base, PREVIOUS)
+
+        wait_for('desktop startup and registered service', original_service_ready, timeout=90)
         initial_service = wait_for('original service PID', lambda: processes(executable, True))[0].pid
         print(f'Original desktop PID={process.pid}, service PID={initial_service}')
         assert http_json(base + '/metrics', key)['active'] == 0
@@ -280,6 +290,14 @@ def desktop(directory):
         assert http_json(base + '/metrics', key)['active'] == 0
         print('PASS: unchanged configuration, changed configuration, and rollback')
     finally:
+        if not WINDOWS and not MACOS:
+            for command in (['systemctl', '--user', 'status', 'codex-cli-proxy.service', '--no-pager'],
+                            ['journalctl', '--user', '-u', 'codex-cli-proxy.service', '--no-pager', '-n', '100']):
+                result = subprocess.run(command, capture_output=True, text=True, timeout=15)
+                print(result.stdout, result.stderr, flush=True)
+        log = RESULTS / 'desktop-output.log'
+        if log.exists():
+            print(log.read_text(errors='replace'), flush=True)
         stop_processes(executable)
         unregister_service()
         stop_processes(executable, service=True)

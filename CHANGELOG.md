@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.5
+
+- Calculate live activity rates using the actual sampling interval and preserve fractional request rates.
+- Publish periodic metrics snapshots, display cumulative request and token usage, and clarify when Codex reports token usage.
+- Add five-platform GitHub Actions regression coverage for published installers, portable updates, service recovery and configuration rollback.
+
 ## 0.2.4
 
 - Keep services running when saving unchanged settings; drain requests before applying changed proxy parameters and restore the previous configuration if startup fails.
