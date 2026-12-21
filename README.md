@@ -51,7 +51,8 @@ Windows 双击 target/release/codex-proxy-desktop.exe。macOS / Linux 运行 tar
 - 复制地址、key 或 Claude Code settings.json 的 env 配置。
 - 关闭窗口隐藏至托盘，托盘菜单可打开、启停和退出桌面程序。
 - Windows 托盘双击打开窗口。macOS 点击打开窗口。Linux 使用托盘菜单打开。
-- 保存配置会重启正在运行的后台服务。
+- 仅修改代理参数时才会优雅重启正在运行的后台服务，启动失败时恢复原配置。
+- 实时活动栏显示请求速率、数据速率及累计 Token 用量。Token 用量在每次 Codex 请求完成后更新。
 
 后台服务使用当前用户身份访问本机 Codex 登录与配置。Windows 使用 Task Scheduler 登录任务，macOS 使用 LaunchAgent，Linux 使用 systemd user unit。安装后应保持桌面程序路径固定。Linux 桌面版需要 GTK3、libayatana-appindicator 兼容库和系统托盘支持。
 
