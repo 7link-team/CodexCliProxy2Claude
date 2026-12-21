@@ -208,14 +208,22 @@ def install_package(asset, directory):
     return pathlib.Path('/usr/bin')
 
 
-def package(directory):
+def package(directory, candidate_assets=None):
     installed = None
     desktop_exe = None
+    tags = (EXPECTED,) if candidate_assets is not None else (PREVIOUS, EXPECTED)
     try:
-        for tag in (PREVIOUS, EXPECTED):
+        for tag in tags:
             assets = directory / tag
             assets.mkdir()
-            asset = download(tag, package_asset(), assets)
+            if candidate_assets is None:
+                asset = download(tag, package_asset(), assets)
+            else:
+                asset = assets / package_asset()
+                shutil.copy2(candidate_assets / asset.name, asset)
+                checksum = (candidate_assets / (asset.name + '.sha256')).read_text().split()[0]
+                assert hashlib.sha256(asset.read_bytes()).hexdigest() == checksum, asset.name
+                print(f'Checksum verified: candidate {tag}/{asset.name}')
             installed = install_package(asset, directory)
             executable = installed / ('codex-proxy' + SUFFIX)
             desktop_exe = installed / ('codex-proxy-desktop' + SUFFIX)
@@ -317,12 +325,15 @@ def desktop(directory):
 
 def main():
     mode = sys.argv[1]
-    assert mode in ('cli', 'package', 'desktop'), mode
+    assert mode in ('cli', 'package', 'desktop', 'candidate'), mode
     assert os.environ.get('GITHUB_ACTIONS') == 'true', 'Run release acceptance on a disposable GitHub Actions runner'
     RESULTS.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='codex-proxy-regression-') as temp:
         directory = pathlib.Path(temp)
-        {'cli': cli, 'package': package, 'desktop': desktop}[mode](directory)
+        if mode == 'candidate':
+            package(directory, pathlib.Path('release-assets').resolve())
+        else:
+            {'cli': cli, 'package': package, 'desktop': desktop}[mode](directory)
     (RESULTS / (mode + '.txt')).write_text(f'PASS {TARGET} {PREVIOUS} -> {EXPECTED}' + chr(10), encoding='utf-8')
 
 

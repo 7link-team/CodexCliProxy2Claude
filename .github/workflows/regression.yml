@@ -15,6 +15,7 @@ on:
     branches: ['qa/**']
     paths:
       - '.github/workflows/regression.yml'
+      - '.github/workflows/release.yml'
       - 'tests/**'
       - 'src/**'
       - 'Cargo.toml'

@@ -106,6 +106,18 @@ jobs:
         run: |
           export VERSION="${RELEASE_TAG#v}"
           python packaging/build.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install regression test dependencies
+        run: python -m pip install psutil
+      - name: Verify newly built installer
+        env:
+          TARGET: ${{ matrix.target }}
+          PREVIOUS_VERSION: ${{ needs.version.outputs.tag }}
+          EXPECTED_VERSION: ${{ needs.version.outputs.tag }}
+          PYTHONUNBUFFERED: '1'
+        run: python -I tests/release_regression.py candidate
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
