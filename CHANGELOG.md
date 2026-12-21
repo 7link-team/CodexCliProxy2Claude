@@ -5,6 +5,8 @@
 - Calculate live activity rates using the actual sampling interval and preserve fractional request rates.
 - Publish periodic metrics snapshots, display cumulative request and token usage, and clarify when Codex reports token usage.
 - Add five-platform GitHub Actions regression coverage for published installers, portable updates, service recovery and configuration rollback.
+- Restore Linux services after a failed configuration change exhausts systemd's restart limit.
+- Include the missing X11 keyboard runtime dependency in Linux installation packages.
 
 ## 0.2.4
 

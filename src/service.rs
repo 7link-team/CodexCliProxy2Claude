@@ -411,10 +411,16 @@ pub fn apply_config(config: &crate::Config) -> Result<()> {
     }
     let result = crate::save_config(config).and_then(|_| start_after_update());
     if let Err(err) = result {
+        #[cfg(target_os = "linux")]
+        stop()?;
+        #[cfg(not(target_os = "linux"))]
         if status()? == Status::Running {
             stop()?;
         }
         crate::save_config(&previous)?;
+        // Clear systemd's failed state and restart rate limit before recovery.
+        #[cfg(target_os = "linux")]
+        command("systemctl", &["--user", "reset-failed", "codex-cli-proxy.service"])?;
         start_after_update().context("Restore previous service configuration")?;
         return Err(err);
     }
