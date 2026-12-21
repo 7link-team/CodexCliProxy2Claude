@@ -847,7 +847,7 @@ impl Desktop {
         }
     }
 
-    fn prepare(&mut self) -> anyhow::Result<()> {
+    fn validated_config(&self) -> anyhow::Result<Config> {
         let mut config = self.config.clone();
         config.host = self.host.parse()?;
         config.codex = self.codex.trim().into();
@@ -857,10 +857,7 @@ impl Desktop {
             "Choose a fixed port for the desktop service"
         );
         config.validate()?;
-        save_config(&config)?;
-        self.config = config;
-        self.codex = self.config.codex.display().to_string();
-        Ok(())
+        Ok(config)
     }
 
     fn action(&mut self, ctx: &egui::Context, action: &'static str) {
@@ -872,13 +869,22 @@ impl Desktop {
         {
             return;
         }
-        if matches!(action, "install" | "start" | "save") {
-            if let Err(err) = self.prepare() {
-                self.message = err.to_string();
-                self.operation.store(false, Ordering::Release);
-                return;
+        let requested_config = if matches!(action, "install" | "start" | "save") {
+            match self.validated_config() {
+                Ok(config) => {
+                    self.config = config.clone();
+                    self.codex = config.codex.display().to_string();
+                    Some(config)
+                }
+                Err(err) => {
+                    self.message = err.to_string();
+                    self.operation.store(false, Ordering::Release);
+                    return;
+                }
             }
-        }
+        } else {
+            None
+        };
         let tx = self.tx.clone();
         self.busy = true;
         self.sync_tray();
@@ -896,23 +902,22 @@ impl Desktop {
         std::thread::spawn(move || {
             let result = (|| {
                 match action {
-                    "install" => service::install()?,
+                    "install" => {
+                        save_config(requested_config.as_ref().unwrap())?;
+                        service::install()?;
+                    }
                     "start" => {
-                        if service::status()? == Status::Missing {
-                            service::install()?;
-                        }
                         if service::status()? != Status::Running {
-                            service::start()?;
+                            save_config(requested_config.as_ref().unwrap())?;
+                            if service::status()? == Status::Missing {
+                                service::install()?;
+                            }
+                            service::start_after_update()?;
                         }
                     }
                     "stop" => service::stop()?,
                     "uninstall" => service::uninstall()?,
-                    "save" => {
-                        if service::status()? == Status::Running {
-                            service::stop()?;
-                            service::start()?;
-                        }
-                    }
+                    "save" => service::apply_config(requested_config.as_ref().unwrap())?,
                     _ => {}
                 }
                 service::status()
@@ -1292,8 +1297,8 @@ impl Desktop {
                     }
                     ui.label(
                         RichText::new(tr(
-                            "Changes restart an active service.",
-                            "应用设置将重启运行中的服务。",
+                            "Only changed proxy parameters require a restart. Active requests finish first.",
+                            "仅修改代理参数时才会重启，正在处理的请求会先完成。",
                         ))
                         .color(muted(ui))
                         .small(),

@@ -396,3 +396,27 @@ pub fn set_desktop_autostart(enabled: bool) -> Result<()> {
     }
     Ok(())
 }
+
+/// Save new proxy settings. An unchanged configuration never interrupts the listener.
+pub fn apply_config(config: &crate::Config) -> Result<()> {
+    let previous = crate::load_config()?;
+    if &previous == config {
+        return Ok(());
+    }
+    if status()? != Status::Running {
+        return crate::save_config(config);
+    }
+    while !stop_for_update()? {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    let result = crate::save_config(config).and_then(|_| start_after_update());
+    if let Err(err) = result {
+        if status()? == Status::Running {
+            stop()?;
+        }
+        crate::save_config(&previous)?;
+        start_after_update().context("Restore previous service configuration")?;
+        return Err(err);
+    }
+    Ok(())
+}

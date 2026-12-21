@@ -13,7 +13,7 @@ mod proxy;
 pub mod service;
 pub mod updater;
 
-#[derive(Clone, Serialize, Deserialize, Parser)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Parser)]
 #[command(version, about = "Expose local Codex CLI as an Anthropic Messages API")]
 pub struct Config {
     #[arg(long, default_value = "127.0.0.1")]

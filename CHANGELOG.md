@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.4
+
+- Keep services running when saving unchanged settings; drain requests before applying changed proxy parameters and restore the previous configuration if startup fails.
+
 ## 0.2.3
 
 - Use Mercury-inspired light/dark native styling and Manrope typography.
