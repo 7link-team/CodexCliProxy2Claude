@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2
+
+- Publish per-user Windows setup EXE, macOS DMG and Linux DEB alongside portable CLI and desktop binaries.
+- Select package-aware updates for installed Linux and macOS applications.
+
 ## 0.2.1
 
 - Restore hidden or minimized windows directly from the Windows tray and unminimize on all platforms.

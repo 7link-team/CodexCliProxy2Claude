@@ -1,2 +1,5 @@
 /target
 *.log
+
+/packaging/__pycache__/
+/release-assets/

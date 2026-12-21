@@ -91,6 +91,21 @@ jobs:
               shutil.copy2(source, asset)
               digest = hashlib.sha256(asset.read_bytes()).hexdigest()
               asset.with_name(asset.name + ".sha256").write_text(digest + "  " + asset.name + "\n", encoding="ascii")
+      - name: Install Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+      - name: Build installer
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          export VERSION="${RELEASE_TAG#v}"
+          python packaging/build.py
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}

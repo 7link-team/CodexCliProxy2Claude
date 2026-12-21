@@ -45,6 +45,28 @@ fn asset_name(binary: &str) -> String {
     format!("{binary}-{}{suffix}", env!("CODEX_PROXY_TARGET"))
 }
 
+fn installed_package() -> Option<&'static str> {
+    let exe = std::env::current_exe().ok()?;
+    #[cfg(target_os = "linux")]
+    if exe.parent() == Some(std::path::Path::new("/usr/bin"))
+        && std::process::Command::new("dpkg-query")
+            .args(["-W", "codex-cli-proxy"])
+            .output()
+            .is_ok_and(|result| result.status.success())
+    {
+        return Some("deb");
+    }
+    #[cfg(target_os = "macos")]
+    if exe
+        .ancestors()
+        .any(|path| path.extension().is_some_and(|ext| ext == "app"))
+    {
+        return Some("dmg");
+    }
+    let _ = exe;
+    None
+}
+
 fn select_update(
     release: Release,
     binary: &str,
@@ -54,7 +76,11 @@ fn select_update(
     if release.draft || release.prerelease || !version.pre.is_empty() || version <= *current {
         return Ok(None);
     }
-    let name = asset_name(binary);
+    let name = if let Some(extension) = installed_package() {
+        format!("codex-proxy-{}.{}", env!("CODEX_PROXY_TARGET"), extension)
+    } else {
+        asset_name(binary)
+    };
     let find = |name: &str| -> Result<String> {
         let asset = release
             .assets
@@ -104,7 +130,14 @@ pub fn download(update: &AvailableUpdate) -> Result<tempfile::NamedTempFile> {
         "Invalid SHA-256 checksum"
     );
     let mut response = client.get(&update.binary).send()?.error_for_status()?;
-    let mut file = tempfile::NamedTempFile::new()?;
+    let suffix = if update.binary.ends_with(".deb") {
+        ".deb"
+    } else if update.binary.ends_with(".dmg") {
+        ".dmg"
+    } else {
+        ""
+    };
+    let mut file = tempfile::Builder::new().suffix(suffix).tempfile()?;
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
     let mut bytes = 0u64;
@@ -127,7 +160,73 @@ pub fn download(update: &AvailableUpdate) -> Result<tempfile::NamedTempFile> {
 }
 
 pub fn install(file: &tempfile::NamedTempFile) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    if installed_package() == Some("deb") {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(file.path(), std::fs::Permissions::from_mode(0o644))?;
+        let status = std::process::Command::new("pkexec")
+            .args(["/usr/bin/apt-get", "install", "-y"])
+            .arg(file.path())
+            .status()?;
+        ensure!(status.success(), "Package installation failed");
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    if installed_package() == Some("dmg") {
+        return install_app_bundle(file.path());
+    }
     self_replace::self_replace(file.path()).context("Replace current executable")
+}
+
+#[cfg(target_os = "macos")]
+fn install_app_bundle(image: &std::path::Path) -> Result<()> {
+    use std::process::Command;
+    let exe = std::env::current_exe()?;
+    let app = exe
+        .ancestors()
+        .find(|path| path.extension().is_some_and(|ext| ext == "app"))
+        .context("Application bundle not found")?;
+    let mount = tempfile::tempdir()?;
+    let status = Command::new("hdiutil")
+        .args(["attach", "-readonly", "-nobrowse", "-mountpoint"])
+        .arg(mount.path())
+        .arg(image)
+        .status()?;
+    ensure!(status.success(), "Mount update image failed");
+    let result = (|| -> Result<()> {
+        let stage = tempfile::tempdir_in(app.parent().context("Application directory not found")?)?;
+        let fresh = stage.path().join("new.app");
+        let old = stage.path().join("old.app");
+        ensure!(
+            Command::new("ditto")
+                .arg(mount.path().join("Codex Proxy.app"))
+                .arg(&fresh)
+                .status()?
+                .success(),
+            "Copy application failed"
+        );
+        ensure!(
+            fresh.join("Contents/MacOS/codex-proxy-desktop").is_file(),
+            "Incomplete application bundle"
+        );
+        std::fs::rename(app, &old)?;
+        if let Err(err) = std::fs::rename(&fresh, app) {
+            if let Err(rollback) = std::fs::rename(&old, app) {
+                let recovery = stage.keep();
+                return Err(anyhow::anyhow!(
+                    "Update failed: {err}; rollback failed: {rollback}; backup in {}",
+                    recovery.display()
+                ));
+            }
+            return Err(err.into());
+        }
+        Ok(())
+    })();
+    let _ = Command::new("hdiutil")
+        .arg("detach")
+        .arg(mount.path())
+        .status();
+    result
 }
 
 pub fn cli(install_update: bool) -> Result<()> {
