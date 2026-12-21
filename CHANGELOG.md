@@ -1,0 +1,53 @@
+# Changelog
+
+## 0.2.0
+
+- Add GitHub Actions multi-platform builds, automatic version tags and releases.
+- Add checksum-verified updates for CLI and desktop, with automatic desktop checks.
+
+## 0.1.9
+
+- Push activity changes through an authenticated SSE connection and refresh rate samples at 100 ms intervals while active traffic is recent.
+- Remove the tray request counter toggle.
+
+## 0.1.8
+
+- Display the Windows tray request counter even while idle, simplify the tray menu, and show only current activity rates in the window and tooltip.
+
+## 0.1.7
+
+- Move live request statistics into a responsive bottom status bar.
+
+## 0.1.6
+
+- Replace the Windows floating status bar with a notification-area request count.
+- Add a settings dialog, English and Chinese localization, and Light/Dark/Auto themes.
+
+## 0.1.5
+
+- Add a live statistics sidebar and persistent taskbar-adjacent status display.
+- Unify window, executable and tray icon artwork.
+
+## 0.1.4
+
+- Show request activity, total requests, failed requests, tokens, latency and payload throughput in the tray.
+- Add authenticated per-process metrics endpoint.
+
+## 0.1.3
+
+- Add a colored status indicator to the native tray menu.
+
+## 0.1.2
+
+- Display service state in the tray menu and enable Start or Stop according to the current state.
+
+## 0.1.1
+
+- Keep background service polling independent of UI actions and update the tray only when status changes.
+
+## 0.1.0
+
+- Rust CLI and embedded desktop proxy.
+- Anthropic Messages API, client-side tool calls, SSE and key authentication.
+- Cross-platform user service management and native system tray.
+- Connection settings and persistent desktop configuration.
