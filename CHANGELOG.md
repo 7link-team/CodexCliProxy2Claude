@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.6
+
+- Remove cumulative usage totals from the desktop activity bar while retaining live activity rates.
+
 ## 0.2.5
 
 - Calculate live activity rates using the actual sampling interval and preserve fractional request rates.

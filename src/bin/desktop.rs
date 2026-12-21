@@ -1128,15 +1128,7 @@ impl Desktop {
                     }
                 });
                 if let Some(activity) = self.activity.as_ref().filter(|_| self.status == Status::Running) {
-                    let stats = &activity.stats;
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(format!("{}: {}  |  {}: {}  |  {}: {}",
-                            tr("Requests", "累计请求"), stats.total,
-                            tr("Input tokens", "累计输入 Token"), stats.input_tokens,
-                            tr("Output tokens", "累计输出 Token"), stats.output_tokens,
-                        )).small().color(muted(ui)));
-                    });
-                    if stats.active > 0 {
+                    if activity.stats.active > 0 {
                         ui.label(RichText::new(tr(
                             "Token usage updates when Codex finishes each request.",
                             "Token 用量在每次 Codex 请求完成后更新。",
