@@ -237,11 +237,11 @@ fn status_dot(status: Option<Status>, busy: bool) -> MenuIcon {
     MenuIcon::from_rgba(rgba, 16, 16).unwrap()
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Activity {
     stats: MetricsSnapshot,
     bytes_per_second: u64,
-    requests_per_second: u64,
+    requests_per_second: f64,
     input_tokens_per_second: u64,
     output_tokens_per_second: u64,
 }
@@ -249,7 +249,7 @@ struct Activity {
 impl Activity {
     fn brief(&self) -> String {
         format!(
-            "{} {} | {} req/s | {:.1} KiB/s | {} / {} tok/s",
+            "{} {} | {:.2} req/s | {:.1} KiB/s | {} / {} tok/s",
             self.stats.active,
             tr("active", "活动"),
             self.requests_per_second,
@@ -260,11 +260,11 @@ impl Activity {
     }
 }
 
-fn metric_rate(current: u64, previous: u64, elapsed: Duration) -> u64 {
+fn metric_rate(current: u64, previous: u64, elapsed: Duration) -> f64 {
     if elapsed.is_zero() {
-        return 0;
+        return 0.0;
     }
-    (current.saturating_sub(previous) as f64 / elapsed.as_secs_f64()).round() as u64
+    current.saturating_sub(previous) as f64 / elapsed.as_secs_f64()
 }
 
 fn watch_activity(ctx: egui::Context) -> mpsc::Receiver<Option<Activity>> {
@@ -301,7 +301,7 @@ fn watch_activity(ctx: egui::Context) -> mpsc::Receiver<Option<Activity>> {
                 if let Some(mut response) = response {
                     let mut buffer = Vec::new();
                     let mut baseline: Option<(Instant, MetricsSnapshot)> = None;
-                    let mut rates = [0_u64; 4];
+                    let mut rates = [0.0_f64; 4];
                     while let Ok(Some(chunk)) = response.chunk().await {
                         buffer.extend_from_slice(&chunk);
                         while let Some(end) = buffer.iter().position(|byte| *byte == b'\n') {
@@ -332,10 +332,10 @@ fn watch_activity(ctx: egui::Context) -> mpsc::Receiver<Option<Activity>> {
                                 baseline = Some((now, stats.clone()));
                             }
                             let activity = Activity {
-                                bytes_per_second: rates[0],
+                                bytes_per_second: rates[0].round() as u64,
                                 requests_per_second: rates[1],
-                                input_tokens_per_second: rates[2],
-                                output_tokens_per_second: rates[3],
+                                input_tokens_per_second: rates[2].round() as u64,
+                                output_tokens_per_second: rates[3].round() as u64,
                                 stats,
                             };
                             if displayed.as_ref() != Some(&activity) {
@@ -1105,7 +1105,7 @@ impl Desktop {
                         ),
                         (
                             tr("Request rate", "请求速率"),
-                            value(|a| format!("{} req/s", a.requests_per_second)),
+                            value(|a| format!("{:.2} req/s", a.requests_per_second)),
                         ),
                         (
                             tr("Data rate", "数据速率"),
@@ -1483,16 +1483,17 @@ mod activity_tests {
 
     #[test]
     fn rates_use_actual_elapsed_time() {
-        assert_eq!(metric_rate(300, 100, Duration::from_secs(2)), 100);
-        assert_eq!(metric_rate(250, 100, Duration::from_millis(1500)), 100);
-        assert_eq!(metric_rate(200, 100, Duration::from_millis(500)), 200);
+        assert_eq!(metric_rate(300, 100, Duration::from_secs(2)), 100.0);
+        assert_eq!(metric_rate(250, 100, Duration::from_millis(1500)), 100.0);
+        assert_eq!(metric_rate(200, 100, Duration::from_millis(500)), 200.0);
+        assert_eq!(metric_rate(101, 100, Duration::from_secs(4)), 0.25);
     }
 
     #[test]
     fn idle_and_reset_counters_have_zero_rate() {
-        assert_eq!(metric_rate(100, 100, Duration::from_secs(1)), 0);
-        assert_eq!(metric_rate(10, 100, Duration::from_secs(1)), 0);
-        assert_eq!(metric_rate(100, 0, Duration::ZERO), 0);
+        assert_eq!(metric_rate(100, 100, Duration::from_secs(1)), 0.0);
+        assert_eq!(metric_rate(10, 100, Duration::from_secs(1)), 0.0);
+        assert_eq!(metric_rate(100, 0, Duration::ZERO), 0.0);
     }
 }
 
