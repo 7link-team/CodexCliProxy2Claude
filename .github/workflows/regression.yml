@@ -16,6 +16,12 @@ on:
     paths:
       - '.github/workflows/regression.yml'
       - 'tests/**'
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'build.rs'
+      - 'assets/**'
+      - 'packaging/**'
 
 permissions:
   contents: read
