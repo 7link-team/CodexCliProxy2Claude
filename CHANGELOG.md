@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Restore hidden or minimized windows directly from the Windows tray and unminimize on all platforms.
+
 ## 0.2.0
 
 - Add GitHub Actions multi-platform builds, automatic version tags and releases.

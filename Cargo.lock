@@ -561,7 +561,7 @@ dependencies = [
 
 [[package]]
 name = "codex-cli-proxy"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -570,6 +570,7 @@ dependencies = [
  "dirs",
  "eframe",
  "gtk",
+ "raw-window-handle",
  "reqwest",
  "self-replace",
  "semver",
@@ -582,6 +583,7 @@ dependencies = [
  "tray-icon",
  "uuid",
  "which",
+ "windows-sys 0.61.2",
  "winresource",
 ]
 

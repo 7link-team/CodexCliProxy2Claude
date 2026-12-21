@@ -400,6 +400,43 @@ impl Tray {
     }
 }
 
+#[cfg(windows)]
+fn restore_native_window(window: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IsIconic, IsWindowVisible, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
+    };
+    let hwnd = window as windows_sys::Win32::Foundation::HWND;
+    if hwnd.is_null() {
+        return;
+    }
+    unsafe {
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        } else if IsWindowVisible(hwnd) == 0 {
+            ShowWindow(hwnd, SW_SHOW);
+        }
+        SetForegroundWindow(hwnd);
+    }
+}
+
+fn opens_window(event: &TrayIconEvent) -> bool {
+    matches!(
+        event,
+        TrayIconEvent::DoubleClick {
+            button: tray_icon::MouseButton::Left,
+            ..
+        }
+    ) || cfg!(target_os = "macos")
+        && matches!(
+            event,
+            TrayIconEvent::Click {
+                button: tray_icon::MouseButton::Left,
+                button_state: tray_icon::MouseButtonState::Up,
+                ..
+            }
+        )
+}
+
 struct Desktop {
     config: Config,
     host: String,
@@ -461,14 +498,36 @@ impl Desktop {
         };
         let (menu_tx, menu_events) = mpsc::channel();
         let (tray_tx, tray_events_rx) = mpsc::channel();
+        #[cfg(windows)]
+        let native_window = {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            cc.window_handle()
+                .ok()
+                .and_then(|handle| match handle.as_raw() {
+                    RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+                    _ => None,
+                })
+        };
         let wake = ctx.clone();
-        MenuEvent::set_event_handler(Some(move |event| {
+        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+            #[cfg(windows)]
+            if matches!(event.id.0.as_str(), "open" | "status" | "settings" | "copy") {
+                if let Some(window) = native_window {
+                    restore_native_window(window);
+                }
+            }
             let _ = menu_tx.send(event);
             wake.request_repaint_of(egui::ViewportId::ROOT);
         }));
         // The receiver handles native tray events and menu events below.
         let wake = ctx.clone();
-        TrayIconEvent::set_event_handler(Some(move |event| {
+        TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+            #[cfg(windows)]
+            if opens_window(&event) {
+                if let Some(window) = native_window {
+                    restore_native_window(window);
+                }
+            }
             let _ = tray_tx.send(event);
             wake.request_repaint_of(egui::ViewportId::ROOT);
         }));
@@ -608,6 +667,7 @@ impl Desktop {
 
     fn open(ctx: &egui::Context) {
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
 
@@ -661,22 +721,7 @@ impl Desktop {
             }
         }
         while let Ok(event) = self.tray_events_rx.try_recv() {
-            if matches!(
-                event,
-                TrayIconEvent::DoubleClick {
-                    button: tray_icon::MouseButton::Left,
-                    ..
-                }
-            ) || cfg!(target_os = "macos")
-                && matches!(
-                    event,
-                    TrayIconEvent::Click {
-                        button: tray_icon::MouseButton::Left,
-                        button_state: tray_icon::MouseButtonState::Up,
-                        ..
-                    }
-                )
-            {
+            if opens_window(&event) {
                 Self::open(ctx);
             }
         }
@@ -1148,5 +1193,47 @@ impl eframe::App for Desktop {
             });
         });
         self.settings_window(ctx);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod window_tests {
+    use super::restore_native_window;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, IsIconic, IsWindowVisible, SW_HIDE, SW_MINIMIZE,
+        ShowWindow, WS_OVERLAPPEDWINDOW,
+    };
+
+    #[test]
+    fn restores_minimized_and_hidden_window() {
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        let title: Vec<u16> = "Codex Proxy restore test\0".encode_utf16().collect();
+        unsafe {
+            let hwnd = CreateWindowExW(
+                0,
+                class.as_ptr(),
+                title.as_ptr(),
+                WS_OVERLAPPEDWINDOW,
+                -10000,
+                -10000,
+                100,
+                100,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            assert!(!hwnd.is_null());
+            ShowWindow(hwnd, SW_MINIMIZE);
+            assert_ne!(IsIconic(hwnd), 0);
+            restore_native_window(hwnd as isize);
+            assert_eq!(IsIconic(hwnd), 0);
+            assert_ne!(IsWindowVisible(hwnd), 0);
+            ShowWindow(hwnd, SW_HIDE);
+            assert_eq!(IsWindowVisible(hwnd), 0);
+            restore_native_window(hwnd as isize);
+            assert_ne!(IsWindowVisible(hwnd), 0);
+            DestroyWindow(hwnd);
+        }
     }
 }

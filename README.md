@@ -1,6 +1,6 @@
 # Codex CLI Proxy to Claude
 
-版本 0.2.0。通过本机已登录的 Codex CLI 提供 Anthropic Messages API，可供 Claude Code 和兼容的 SDK 调用。
+版本 0.2.1。通过本机已登录的 Codex CLI 提供 Anthropic Messages API，可供 Claude Code 和兼容的 SDK 调用。
 
 ## Windows 快速开始
 
