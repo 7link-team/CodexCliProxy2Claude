@@ -246,6 +246,12 @@ def package(directory):
 def desktop(directory):
     latest_release()
     executable = portable(PREVIOUS, 'codex-proxy-desktop', directory)
+    if WINDOWS:
+        mesa_directory = pathlib.Path(os.environ['CI_MESA_DIR'])
+        assert (mesa_directory / 'opengl32.dll').is_file()
+        for library in mesa_directory.glob('*.dll'):
+            shutil.copy2(library, directory / library.name)
+        os.environ['GALLIUM_DRIVER'] = 'llvmpipe'
     expected_asset = download(EXPECTED, f'codex-proxy-desktop-{TARGET}{SUFFIX}', directory)
     expected_digest = hashlib.sha256(expected_asset.read_bytes()).hexdigest()
     base, key = configure(False, True)

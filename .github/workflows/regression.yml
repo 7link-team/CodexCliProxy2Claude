@@ -61,7 +61,22 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libayatana-appindicator3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev xvfb xauth openbox dbus-x11 xdotool imagemagick
+          sudo apt-get install -y libgtk-3-dev libayatana-appindicator3-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libgl1-mesa-dev libgl1-mesa-dri xvfb xauth openbox dbus-x11 xdotool imagemagick
+      - name: Configure Windows software OpenGL
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'mesa3d-26.3.2-release-msvc.7z'
+          $directory = Join-Path $env:RUNNER_TEMP 'mesa-26.3.2'
+          Invoke-WebRequest -Uri 'https://github.com/pal1000/mesa-dist-win/releases/download/26.3.2/mesa3d-26.3.2-release-msvc.7z' -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'c84f03ab5732298821e9d72c9d459f5301a1f1a98ce9a195f0e5fabfc8056d08') {
+            throw 'Mesa archive checksum mismatch'
+          }
+          7z x $archive "-o$directory" -y
+          if ($LASTEXITCODE -ne 0) { throw 'Mesa extraction failed' }
+          $driver = Get-ChildItem -LiteralPath $directory -Filter 'opengl32.dll' -Recurse | Where-Object { $_.DirectoryName -match '[\\/]x64([\\/]|$)' } | Select-Object -First 1
+          if (!$driver) { throw 'Mesa x64 OpenGL driver missing' }
+          "CI_MESA_DIR=$($driver.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Install test dependencies
         run: python -m pip install psutil
       - name: Rust regression tests

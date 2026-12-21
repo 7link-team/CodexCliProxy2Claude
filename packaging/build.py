@@ -89,7 +89,7 @@ def deb_package(work):
     (control / "control").write_text(
         f"Package: codex-cli-proxy\nVersion: {version}\nArchitecture: {arch}\n"
         "Maintainer: 7link-team\nSection: utils\nPriority: optional\n"
-        "Depends: libgtk-3-0 | libgtk-3-0t64, libayatana-appindicator3-1 | libappindicator3-1, libgl1, libegl1, libxkbcommon0\n"
+        "Depends: libgtk-3-0 | libgtk-3-0t64, libayatana-appindicator3-1 | libappindicator3-1, libgl1, libegl1, libxkbcommon0, libxkbcommon-x11-0\n"
         "Description: Codex CLI proxy for Claude Code with desktop service manager\n",
         encoding="utf-8",
     )
