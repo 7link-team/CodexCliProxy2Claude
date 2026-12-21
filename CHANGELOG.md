@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.3
+
+- Use Mercury-inspired light/dark native styling and Manrope typography.
+- Add login launch, silent tray startup and automatic service startup preferences.
+- Increase the default window size and make the settings dialog scrollable.
+- Check for updates every 30 minutes in a background worker; drain accepted requests before restarting the service and preserve hidden-window state.
+
 ## 0.2.2
 
 - Publish per-user Windows setup EXE, macOS DMG and Linux DEB alongside portable CLI and desktop binaries.

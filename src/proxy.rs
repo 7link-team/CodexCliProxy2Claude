@@ -29,6 +29,7 @@ struct App {
     slots: Semaphore,
     metrics: watch::Sender<MetricsSnapshot>,
     shutdown: watch::Sender<bool>,
+    control_token: Option<String>,
 }
 
 pub async fn serve(config: Config, print_connection: bool) -> Result<()> {
@@ -44,19 +45,31 @@ pub async fn serve(config: Config, print_connection: bool) -> Result<()> {
         );
         println!("Codex CLI: {}", config.codex.display());
     }
+    let control_token = if print_connection {
+        None
+    } else {
+        let token = crate::random_key();
+        let mut file = tempfile::NamedTempFile::new_in(crate::data_dir()?)?;
+        std::io::Write::write_all(&mut file, token.as_bytes())?;
+        file.persist(crate::data_dir()?.join("service-control-token"))?;
+        Some(token)
+    };
     let state = Arc::new(App {
         slots: Semaphore::new(config.concurrency),
         config,
         metrics: watch::channel(MetricsSnapshot::default()).0,
         shutdown: watch::channel(false).0,
+        control_token,
     });
-    let shutdown = state.shutdown.clone();
+    let mut shutdown = state.shutdown.subscribe();
+    let shutdown_signal = state.shutdown.clone();
     let router = Router::new()
         .route(
             "/health",
             get(|| async { Json(json!({"status":"ok","service":"codex-cli-proxy","version":env!("CARGO_PKG_VERSION")})) }),
         )
         .route("/metrics", get(metrics))
+        .route("/internal/shutdown", post(shutdown_service))
         .route("/metrics/stream", get(metrics_stream))
         .route("/v1/models", get(models))
         .route("/v1/messages", post(messages))
@@ -65,8 +78,11 @@ pub async fn serve(config: Config, print_connection: bool) -> Result<()> {
         .with_state(state);
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {
-            let _ = tokio::signal::ctrl_c().await;
-            shutdown.send_replace(true);
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {},
+                _ = shutdown.wait_for(|value| *value) => {},
+            }
+            shutdown_signal.send_replace(true);
         })
         .await?;
     Ok(())
@@ -98,6 +114,20 @@ fn auth_error() -> Response {
     )
 }
 
+async fn shutdown_service(State(state): State<Arc<App>>, headers: HeaderMap) -> Response {
+    let Some(token) = state.control_token.as_ref() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let valid = headers
+        .get("x-proxy-control-token")
+        .is_some_and(|value| bool::from(value.as_bytes().ct_eq(token.as_bytes())));
+    if !valid {
+        return auth_error();
+    }
+    state.shutdown.send_replace(true);
+    StatusCode::ACCEPTED.into_response()
+}
+
 async fn metrics(State(state): State<Arc<App>>, headers: HeaderMap) -> Response {
     if !authorized(&state, &headers) {
         return auth_error();
@@ -112,6 +142,7 @@ async fn metrics_stream(State(state): State<Arc<App>>, headers: HeaderMap) -> Re
     let mut metrics = state.metrics.subscribe();
     let mut shutdown = state.shutdown.subscribe();
     let stream = async_stream::stream! {
+        if *shutdown.borrow() { return; }
         let mut recent_until = Instant::now();
         let mut interval = tokio::time::interval(Duration::from_millis(100));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);

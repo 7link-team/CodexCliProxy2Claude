@@ -250,3 +250,149 @@ pub fn uninstall() -> Result<()> {
     std::fs::remove_file(plist()?)?;
     Ok(())
 }
+
+/// Drain accepted HTTP requests and wait for the user service to release its executable.
+pub fn stop_for_update() -> Result<bool> {
+    if status()? != Status::Running {
+        return Ok(true);
+    }
+    let config = crate::load_config()?;
+    let client = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(3))
+        .build()?;
+    let key = config.key.as_deref().context("Missing API key")?;
+    let metrics = client
+        .get(format!("{}/metrics", config.url()))
+        .header("x-api-key", key)
+        .send()?
+        .error_for_status()?
+        .json::<crate::metrics::MetricsSnapshot>()?;
+    if metrics.active > 0 {
+        return Ok(false);
+    }
+    let token = std::fs::read_to_string(crate::data_dir()?.join("service-control-token")).ok();
+    if let Some(token) = token {
+        let response = client
+            .post(format!("{}/internal/shutdown", config.url()))
+            .header("x-proxy-control-token", token)
+            .send()?;
+        if response.status() != reqwest::StatusCode::NOT_FOUND {
+            response.error_for_status()?;
+            let deadline = std::time::Instant::now()
+                + std::time::Duration::from_secs(config.timeout.saturating_add(30));
+            while status()? == Status::Running {
+                if std::time::Instant::now() >= deadline {
+                    bail!("Timed out waiting for active requests to drain");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            return Ok(true);
+        }
+    }
+    // Compatibility with releases predating graceful shutdown.
+    stop()?;
+    Ok(true)
+}
+
+/// Task Scheduler can report Ready before the old listener has fully released its port.
+pub fn start_after_update() -> Result<()> {
+    let config = crate::load_config()?;
+    let client = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(1))
+        .build()?;
+    let url = format!("{}/health", config.url());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        if status()? != Status::Running {
+            start()?;
+        }
+        for _ in 0..10 {
+            if client
+                .get(&url)
+                .send()
+                .is_ok_and(|response| response.status().is_success())
+            {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        if std::time::Instant::now() >= deadline {
+            bail!("Updated service did not become healthy");
+        }
+    }
+}
+
+/// Register the desktop UI for the current user's login.
+#[cfg(windows)]
+pub fn set_desktop_autostart(enabled: bool) -> Result<()> {
+    let exe = std::env::current_exe()?
+        .display()
+        .to_string()
+        .replace("'", "''");
+    let script = if enabled {
+        format!(
+            r#"$ErrorActionPreference='Stop'; New-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'CodexProxyDesktop' -Value ('"'+ '{exe}' + '"') -PropertyType String -Force | Out-Null"#
+        )
+    } else {
+        r#"Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'CodexProxyDesktop' -ErrorAction SilentlyContinue"#.to_string()
+    };
+    powershell(&script)?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub fn set_desktop_autostart(enabled: bool) -> Result<()> {
+    let path = dirs::config_dir()
+        .context("No configuration directory")?
+        .join("autostart/codex-proxy.desktop");
+    if enabled {
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        let exe = std::env::current_exe()?
+            .display()
+            .to_string()
+            .replace(char::from(92), &char::from(92).to_string().repeat(2))
+            .replace(
+                char::from(34),
+                &format!("{}{}", char::from(92), char::from(34)),
+            )
+            .replace('%', "%%");
+        std::fs::write(
+            &path,
+            format!(
+                "[Desktop Entry]\nType=Application\nName=Codex Proxy\nExec=\"{exe}\"\nTerminal=false\n"
+            ),
+        )?;
+    } else if path.exists() {
+        std::fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub fn set_desktop_autostart(enabled: bool) -> Result<()> {
+    let path = dirs::home_dir()
+        .context("No home directory")?
+        .join("Library/LaunchAgents/com.codexcliproxy.desktop.plist");
+    if enabled {
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        let exe = std::env::current_exe()?
+            .display()
+            .to_string()
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        std::fs::write(
+            &path,
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>Label</key><string>com.codexcliproxy.desktop</string><key>ProgramArguments</key><array><string>{exe}</string></array><key>RunAtLoad</key><true/></dict></plist>"#
+            ),
+        )?;
+    } else if path.exists() {
+        std::fs::remove_file(path)?;
+    }
+    Ok(())
+}

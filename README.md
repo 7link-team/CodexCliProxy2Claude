@@ -1,6 +1,6 @@
 # Codex CLI Proxy to Claude
 
-版本 0.2.2。通过本机已登录的 Codex CLI 提供 Anthropic Messages API，可供 Claude Code 和兼容的 SDK 调用。
+版本 0.2.3。通过本机已登录的 Codex CLI 提供 Anthropic Messages API，可供 Claude Code 和兼容的 SDK 调用。
 
 ## Windows 快速开始
 
@@ -94,7 +94,7 @@ Windows 的通知区域通过托盘图标上的数字显示活动请求数，悬
 
 下载对应系统的可执行文件后，可自由重命名。macOS/Linux 下载的二进制需要赋予执行权限（chmod +x）。Linux 桌面版依赖 GTK3 与 AppIndicator。
 
-桌面版默认自动检测更新，可在设置中关闭自动更新或手动检查。更新安装需要等待服务空闲，安装后自动恢复运行状态并重新打开应用。CLI 使用 `codex-proxy --check-update` 查询版本，使用 `codex-proxy --update` 安装更新。
+桌面版默认启动时及每 30 分钟后台检测更新，可在设置中关闭自动更新或手动检查。下载与校验在后台进行，服务空闲后优雅退出并升级，成功后恢复服务和窗口显示状态。CLI 使用 `codex-proxy --check-update` 查询版本，使用 `codex-proxy --update` 安装更新。
 
 
 ## 安装包
@@ -108,3 +108,5 @@ Windows 的通知区域通过托盘图标上的数字显示活动请求数，悬
 | Linux x64 / ARM64 | 对应架构的 `.deb`，使用 `sudo apt install ./codex-proxy-*.deb` 安装 |
 
 Windows 安装版和可写目录中的绿色版支持原有应用内更新。macOS 应用包通过 DMG 更新，Linux DEB 通过系统软件包管理器更新。macOS 安装包采用 ad-hoc 签名，尚未进行 Apple Developer ID 公证。
+
+设置中的启动选项包括开机登录时启动应用、静默启动到托盘及应用启动时自动运行服务。

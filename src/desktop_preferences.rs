@@ -23,6 +23,9 @@ pub struct Preferences {
     pub language: Language,
     pub theme: Theme,
     pub auto_update: bool,
+    pub launch_at_login: bool,
+    pub silent_start: bool,
+    pub auto_start_service: bool,
 }
 
 impl Default for Preferences {
@@ -31,6 +34,9 @@ impl Default for Preferences {
             language: Language::default(),
             theme: Theme::default(),
             auto_update: true,
+            launch_at_login: false,
+            silent_start: false,
+            auto_start_service: false,
         }
     }
 }
@@ -79,14 +85,23 @@ pub fn install_fonts(ctx: &egui::Context) {
         "/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf",
         "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
     ];
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "manrope".into(),
+        egui::FontData::from_static(include_bytes!("../assets/Manrope.ttf")).into(),
+    );
+    fonts
+        .families
+        .entry(egui::FontFamily::Proportional)
+        .or_default()
+        .insert(0, "manrope".into());
     if let Some(data) = paths.iter().find_map(|path| std::fs::read(path).ok()) {
-        let mut fonts = egui::FontDefinitions::default();
         fonts
             .font_data
             .insert("cjk".into(), egui::FontData::from_owned(data).into());
         for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
             fonts.families.entry(family).or_default().push("cjk".into());
         }
-        ctx.set_fonts(fonts);
     }
+    ctx.set_fonts(fonts);
 }

@@ -13,7 +13,11 @@ use codex_cli_proxy::{
 };
 use eframe::egui::{self, Color32, RichText};
 use std::{
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 use tray_icon::{
@@ -22,14 +26,102 @@ use tray_icon::{
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const ACCENT: Color32 = Color32::from_rgb(112, 224, 181);
-const MUTED: Color32 = Color32::from_rgb(145, 159, 177);
+const ACCENT: Color32 = Color32::from_rgb(91, 227, 138);
+const MUTED: Color32 = Color32::from_rgb(154, 163, 154);
+
 fn muted(ui: &egui::Ui) -> Color32 {
     if ui.visuals().dark_mode {
         MUTED
     } else {
-        Color32::from_rgb(81, 98, 120)
+        Color32::from_rgb(104, 97, 87)
     }
+}
+
+fn primary(ui: &egui::Ui) -> (Color32, Color32) {
+    if ui.visuals().dark_mode {
+        (ACCENT, Color32::from_rgb(6, 20, 11))
+    } else {
+        (Color32::from_rgb(31, 29, 26), Color32::WHITE)
+    }
+}
+
+fn glass_frame(dark: bool) -> egui::Frame {
+    egui::Frame::new()
+        .fill(if dark {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 16)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 170)
+        })
+        .stroke(egui::Stroke::new(
+            1.0_f32,
+            if dark {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 27)
+            } else {
+                Color32::from_rgba_unmultiplied(31, 29, 26, 24)
+            },
+        ))
+        .corner_radius(22)
+        .inner_margin(20)
+        .shadow(egui::epaint::Shadow {
+            offset: [0, 6],
+            blur: 22,
+            spread: 0,
+            color: Color32::from_black_alpha(if dark { 65 } else { 20 }),
+        })
+}
+
+fn paint_backdrop(ui: &egui::Ui) {
+    let rect = ui.max_rect();
+    let dark = ui.visuals().dark_mode;
+    let base = if dark {
+        [10.0, 13.0, 11.0]
+    } else {
+        [245.0, 241.0, 236.0]
+    };
+    let glows: &[(f32, f32, f32, [f32; 3], f32)] = if dark {
+        &[
+            (0.1, -0.06, 0.72, [46.0, 170.0, 95.0], 0.42),
+            (1.0, 1.0, 0.65, [214.0, 140.0, 50.0], 0.20),
+        ]
+    } else {
+        &[
+            (0.08, 0.04, 0.69, [251.0, 220.0, 200.0], 1.0),
+            (0.92, 0.06, 0.58, [244.0, 236.0, 189.0], 1.0),
+            (0.85, 0.95, 0.65, [214.0, 236.0, 208.0], 1.0),
+            (0.06, 0.92, 0.55, [239.0, 224.0, 238.0], 1.0),
+        ]
+    };
+    let mut mesh = egui::Mesh::default();
+    let steps: u32 = 20;
+    for y in 0..=steps {
+        for x in 0..=steps {
+            let u = x as f32 / steps as f32;
+            let v = y as f32 / steps as f32;
+            let mut rgb = base;
+            for &(cx, cy, radius, tint, opacity) in glows {
+                let weight = (1.0 - ((u - cx).powi(2) + (v - cy).powi(2)).sqrt() / radius)
+                    .clamp(0.0, 1.0)
+                    .powi(2)
+                    * opacity;
+                for i in 0..3 {
+                    rgb[i] += (tint[i] - rgb[i]) * weight;
+                }
+            }
+            mesh.colored_vertex(
+                egui::pos2(
+                    rect.left() + rect.width() * u,
+                    rect.top() + rect.height() * v,
+                ),
+                Color32::from_rgb(rgb[0] as u8, rgb[1] as u8, rgb[2] as u8),
+            );
+            if x < steps && y < steps {
+                let i = y * (steps + 1) + x;
+                mesh.add_triangle(i, i + 1, i + steps + 1);
+                mesh.add_triangle(i + 1, i + steps + 2, i + steps + 1);
+            }
+        }
+    }
+    ui.painter().add(egui::Shape::mesh(mesh));
 }
 
 fn main() -> anyhow::Result<()> {
@@ -45,8 +137,8 @@ fn main() -> anyhow::Result<()> {
     }
     let native = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([860.0, 520.0])
-            .with_min_inner_size([700.0, 420.0])
+            .with_inner_size([920.0, 700.0])
+            .with_min_inner_size([620.0, 400.0])
             .with_icon(app_icon()),
         ..Default::default()
     };
@@ -400,6 +492,127 @@ impl Tray {
     }
 }
 
+fn watch_updates(
+    ctx: egui::Context,
+    operation: Arc<AtomicBool>,
+    settings: Arc<AtomicBool>,
+    hidden: Arc<AtomicBool>,
+) -> (mpsc::Sender<()>, mpsc::Receiver<(String, bool)>) {
+    let (request_tx, request_rx) = mpsc::channel();
+    let (status_tx, status_rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let notify = |message: String, busy| {
+            let _ = status_tx.send((message, busy));
+            ctx.request_repaint_of(egui::ViewportId::ROOT);
+        };
+        let mut next_check = Instant::now();
+        let mut pending = None;
+        let mut manual = false;
+        loop {
+            match request_rx.recv_timeout(Duration::from_secs(2)) {
+                Ok(()) => {
+                    manual = true;
+                    next_check = Instant::now();
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            let auto = Preferences::load().auto_update;
+            if !auto && !manual {
+                if pending.take().is_some() {
+                    notify(
+                        tr("Automatic updates disabled", "已关闭自动更新").into(),
+                        false,
+                    );
+                }
+                continue;
+            }
+            if pending.is_none() && Instant::now() >= next_check {
+                notify(tr("Checking for updates...", "正在检查更新…").into(), true);
+                match updater::check("codex-proxy-desktop").and_then(|update| {
+                    update
+                        .map(|update| updater::download(&update).map(|file| (update, file)))
+                        .transpose()
+                }) {
+                    Ok(Some((update, file))) => {
+                        notify(
+                            format!(
+                                "{} v{}",
+                                tr(
+                                    "Update ready; waiting for idle service",
+                                    "更新已就绪，等待服务空闲"
+                                ),
+                                update.version
+                            ),
+                            true,
+                        );
+                        pending = Some((update, file));
+                    }
+                    Ok(None) => {
+                        notify(tr("Up to date", "已是最新版本").into(), false);
+                        manual = false;
+                    }
+                    Err(err) => {
+                        notify(err.to_string(), false);
+                        manual = false;
+                        next_check = Instant::now() + Duration::from_secs(300);
+                        continue;
+                    }
+                }
+                next_check = Instant::now() + Duration::from_secs(30 * 60);
+            }
+            if pending.is_none()
+                || settings.load(Ordering::Acquire)
+                || operation
+                    .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                    .is_err()
+            {
+                continue;
+            }
+            let result = (|| -> anyhow::Result<bool> {
+                let running = service::status()? == Status::Running;
+                if running && !service::stop_for_update()? {
+                    return Ok(false);
+                }
+                let (_, file) = pending.take().unwrap();
+                notify(tr("Installing update...", "正在安装更新…").into(), true);
+                let executable = std::env::current_exe()?;
+                let install = updater::install(&file);
+                if running {
+                    if let Err(err) = service::start_after_update() {
+                        let _ = std::fs::write(
+                            codex_cli_proxy::data_dir()?.join("service-error.log"),
+                            format!("{err:#}"),
+                        );
+                        if install.is_err() {
+                            return install.map(|_| false);
+                        }
+                    }
+                }
+                install?;
+                let mut command = std::process::Command::new(executable);
+                if hidden.load(Ordering::Acquire) {
+                    command.arg("--start-hidden");
+                }
+                command.spawn()?;
+                Ok(true)
+            })();
+            operation.store(false, Ordering::Release);
+            match result {
+                Ok(true) => std::process::exit(0),
+                Ok(false) => {}
+                Err(err) => {
+                    pending = None;
+                    manual = false;
+                    next_check = Instant::now() + Duration::from_secs(300);
+                    notify(err.to_string(), false);
+                }
+            }
+        }
+    });
+    (request_tx, status_rx)
+}
+
 #[cfg(windows)]
 fn restore_native_window(window: isize) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -453,13 +666,14 @@ struct Desktop {
     status_known: bool,
     preferences: Preferences,
     settings_open: bool,
-    update_tx:
-        mpsc::Sender<anyhow::Result<Option<(updater::AvailableUpdate, tempfile::NamedTempFile)>>>,
-    update_rx:
-        mpsc::Receiver<anyhow::Result<Option<(updater::AvailableUpdate, tempfile::NamedTempFile)>>>,
-    update_checked: Option<Instant>,
+    update_request: mpsc::Sender<()>,
+    update_rx: mpsc::Receiver<(String, bool)>,
     update_checking: bool,
-    update_pending: Option<(updater::AvailableUpdate, tempfile::NamedTempFile)>,
+    operation: Arc<AtomicBool>,
+    settings_active: Arc<AtomicBool>,
+    hidden: Arc<AtomicBool>,
+    start_hidden: bool,
+    startup_service: bool,
     update_message: String,
     activity: Option<Activity>,
     activity_rx: mpsc::Receiver<Option<Activity>>,
@@ -483,14 +697,77 @@ impl Desktop {
         for theme in [egui::Theme::Dark, egui::Theme::Light] {
             ctx.style_mut_of(theme, |style| {
                 style.spacing.item_spacing = egui::vec2(10.0, 10.0);
-                style.spacing.button_padding = egui::vec2(14.0, 9.0);
+                style.spacing.button_padding = egui::vec2(16.0, 9.0);
+                style.spacing.interact_size.y = 36.0;
+                let dark = theme == egui::Theme::Dark;
+                let visuals = &mut style.visuals;
+                let ink = if dark {
+                    Color32::from_rgb(236, 238, 234)
+                } else {
+                    Color32::from_rgb(31, 29, 26)
+                };
+                let surface = if dark {
+                    Color32::from_rgb(20, 25, 21)
+                } else {
+                    Color32::from_rgb(255, 252, 248)
+                };
+                let line = if dark {
+                    Color32::from_rgb(58, 66, 59)
+                } else {
+                    Color32::from_rgb(219, 212, 202)
+                };
+                visuals.override_text_color = Some(ink);
+                visuals.window_fill = surface;
+                visuals.panel_fill = if dark {
+                    Color32::from_rgb(10, 13, 11)
+                } else {
+                    Color32::from_rgb(245, 241, 236)
+                };
+                visuals.extreme_bg_color = surface;
+                visuals.faint_bg_color = surface;
+                visuals.window_corner_radius = 22.into();
+                visuals.window_stroke = egui::Stroke::new(1.0_f32, line);
+                visuals.selection.bg_fill = if dark {
+                    Color32::from_rgb(32, 89, 54)
+                } else {
+                    Color32::from_rgb(222, 233, 177)
+                };
+                visuals.selection.stroke = egui::Stroke::new(1.0_f32, ink);
+                for widget in [
+                    &mut visuals.widgets.inactive,
+                    &mut visuals.widgets.hovered,
+                    &mut visuals.widgets.active,
+                    &mut visuals.widgets.open,
+                ] {
+                    widget.corner_radius = 18.into();
+                    widget.bg_fill = surface;
+                    widget.weak_bg_fill = surface;
+                    widget.bg_stroke = egui::Stroke::new(1.0_f32, line);
+                    widget.fg_stroke = egui::Stroke::new(1.0_f32, ink);
+                }
+                visuals.widgets.hovered.weak_bg_fill = if dark {
+                    Color32::from_rgb(40, 55, 43)
+                } else {
+                    Color32::from_rgb(240, 235, 222)
+                };
+                visuals.widgets.active.weak_bg_fill = visuals.selection.bg_fill;
                 style
                     .text_styles
                     .insert(egui::TextStyle::Body, egui::FontId::proportional(15.0));
             });
         }
         let (tx, rx) = mpsc::channel();
-        let (update_tx, update_rx) = mpsc::channel();
+        let operation = Arc::new(AtomicBool::new(false));
+        let settings_active = Arc::new(AtomicBool::new(false));
+        let start_hidden =
+            preferences.silent_start || std::env::args().any(|arg| arg == "--start-hidden");
+        let hidden = Arc::new(AtomicBool::new(start_hidden));
+        let (update_request, update_rx) = watch_updates(
+            ctx.clone(),
+            operation.clone(),
+            settings_active.clone(),
+            hidden.clone(),
+        );
         let (refresh_tx, refresh_rx) = mpsc::channel();
         let (config, message) = match load_config() {
             Ok(config) => (config, String::new()),
@@ -547,11 +824,14 @@ impl Desktop {
             status_known: false,
             preferences,
             settings_open: false,
-            update_tx,
+            update_request,
             update_rx,
-            update_checked: None,
             update_checking: false,
-            update_pending: None,
+            operation,
+            settings_active,
+            hidden,
+            start_hidden,
+            startup_service: preferences.auto_start_service,
             update_message: String::new(),
             activity: None,
             activity_rx: watch_activity(ctx.clone()),
@@ -584,12 +864,18 @@ impl Desktop {
     }
 
     fn action(&mut self, ctx: &egui::Context, action: &'static str) {
-        if self.busy {
+        if self.busy
+            || self
+                .operation
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+        {
             return;
         }
         if matches!(action, "install" | "start" | "save") {
             if let Err(err) = self.prepare() {
                 self.message = err.to_string();
+                self.operation.store(false, Ordering::Release);
                 return;
             }
         }
@@ -606,6 +892,7 @@ impl Desktop {
         }
         .into();
         let wake = ctx.clone();
+        let operation = self.operation.clone();
         std::thread::spawn(move || {
             let result = (|| {
                 match action {
@@ -630,6 +917,7 @@ impl Desktop {
                 }
                 service::status()
             })();
+            operation.store(false, Ordering::Release);
             let _ = tx.send(result);
             wake.request_repaint_of(egui::ViewportId::ROOT);
         });
@@ -702,14 +990,19 @@ impl Desktop {
         }
         while let Ok(event) = self.menu_events.try_recv() {
             match event.id.0.as_str() {
-                "open" | "status" => Self::open(ctx),
+                "open" | "status" => {
+                    self.hidden.store(false, Ordering::Release);
+                    Self::open(ctx);
+                }
                 "settings" => {
+                    self.hidden.store(false, Ordering::Release);
                     Self::open(ctx);
                     self.settings_open = true;
                 }
                 "start" => self.action(ctx, "start"),
                 "stop" => self.action(ctx, "stop"),
                 "copy" => {
+                    self.hidden.store(false, Ordering::Release);
                     Self::open(ctx);
                     ctx.copy_text(self.config.url());
                 }
@@ -722,6 +1015,7 @@ impl Desktop {
         }
         while let Ok(event) = self.tray_events_rx.try_recv() {
             if opens_window(&event) {
+                self.hidden.store(false, Ordering::Release);
                 Self::open(ctx);
             }
         }
@@ -738,6 +1032,7 @@ impl Desktop {
                 .is_ok()
             });
             if can_hide {
+                self.hidden.store(true, Ordering::Release);
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             }
@@ -767,9 +1062,9 @@ impl Desktop {
             .frame(
                 egui::Frame::new()
                     .fill(if ctx.style().visuals.dark_mode {
-                        Color32::from_rgb(20, 29, 42)
+                        Color32::from_rgb(20, 25, 21)
                     } else {
-                        Color32::from_rgb(236, 241, 247)
+                        Color32::from_rgb(255, 252, 248)
                     })
                     .inner_margin(egui::Margin::symmetric(14, 9)),
             )
@@ -818,103 +1113,17 @@ impl Desktop {
             });
     }
 
-    fn check_updates(&mut self, ctx: &egui::Context) {
-        if self.update_checking || self.update_pending.is_some() {
-            return;
+    fn check_updates(&mut self, _ctx: &egui::Context) {
+        if !self.update_checking {
+            self.update_checking = true;
+            let _ = self.update_request.send(());
         }
-        self.update_checking = true;
-        self.update_checked = Some(Instant::now());
-        self.update_message = tr("Checking for updates...", "正在检查更新…").into();
-        let tx = self.update_tx.clone();
-        let wake = ctx.clone();
-        std::thread::spawn(move || {
-            let result = (|| {
-                let Some(update) = updater::check("codex-proxy-desktop")? else {
-                    return Ok(None);
-                };
-                let file = updater::download(&update)?;
-                Ok(Some((update, file)))
-            })();
-            let _ = tx.send(result);
-            wake.request_repaint_of(egui::ViewportId::ROOT);
-        });
     }
 
-    fn update_release(&mut self, ctx: &egui::Context) {
-        if let Ok(result) = self.update_rx.try_recv() {
-            self.update_checking = false;
-            match result {
-                Ok(Some((update, file))) => {
-                    self.update_message =
-                        format!("{} v{}", tr("Update ready", "更新已就绪"), update.version);
-                    self.update_pending = Some((update, file));
-                }
-                Ok(None) => self.update_message = tr("Up to date", "已是最新版本").into(),
-                Err(err) => self.update_message = err.to_string(),
-            }
-        }
-        if self.preferences.auto_update
-            && self
-                .update_checked
-                .is_none_or(|time| time.elapsed() >= Duration::from_secs(6 * 60 * 60))
-        {
-            self.check_updates(ctx);
-        }
-        if self.update_pending.is_none() || self.busy || !self.status_known || self.settings_open {
-            return;
-        }
-        if self.status == Status::Running
-            && !self
-                .activity
-                .as_ref()
-                .is_some_and(|activity| activity.stats.active == 0)
-        {
-            return;
-        }
-        let Some((update, file)) = self.update_pending.take() else {
-            return;
-        };
-        let version = update.version.to_string();
-        let executable = match std::env::current_exe() {
-            Ok(path) => path,
-            Err(err) => {
-                self.update_message = err.to_string();
-                return;
-            }
-        };
-        let running = self.status == Status::Running;
-        self.busy = true;
-        self.sync_tray();
-        let result = (|| -> anyhow::Result<()> {
-            if running {
-                service::stop()?;
-            }
-            if let Err(err) = updater::install(&file) {
-                if running {
-                    let _ = service::start();
-                }
-                return Err(err);
-            }
-            if running {
-                if let Err(err) = service::start() {
-                    self.update_message =
-                        format!("{}: {err}", tr("Service restart failed", "服务重启失败"));
-                }
-            }
-            std::process::Command::new(&executable).spawn()?;
-            Ok(())
-        })();
-        self.busy = false;
-        match result {
-            Ok(()) => {
-                self.quit = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-            Err(err) => {
-                self.update_message = format!("v{version}: {err}");
-                self.checked = Instant::now() - Duration::from_secs(5);
-                self.sync_tray();
-            }
+    fn update_release(&mut self, _ctx: &egui::Context) {
+        while let Ok((message, checking)) = self.update_rx.try_recv() {
+            self.update_message = message;
+            self.update_checking = checking;
         }
     }
 
@@ -928,7 +1137,9 @@ impl Desktop {
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
-            .default_width(540.0)
+            .default_width(580.0)
+            .max_height((ctx.screen_rect().height() - 70.0).max(220.0))
+            .vscroll(true)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 let previous = self.preferences;
@@ -970,6 +1181,39 @@ impl Desktop {
                     self.sync_tray();
                 }
                 ui.separator();
+                ui.label(RichText::new(tr("Startup", "启动设置")).size(19.0).strong());
+                ui.checkbox(
+                    &mut self.preferences.launch_at_login,
+                    tr("Launch at login", "开机登录时启动"),
+                );
+                ui.checkbox(
+                    &mut self.preferences.silent_start,
+                    tr("Start silently in tray", "静默启动到托盘"),
+                );
+                ui.checkbox(
+                    &mut self.preferences.auto_start_service,
+                    tr(
+                        "Start proxy service with application",
+                        "应用启动时自动运行服务",
+                    ),
+                );
+                if previous.launch_at_login != self.preferences.launch_at_login {
+                    if let Err(err) =
+                        service::set_desktop_autostart(self.preferences.launch_at_login)
+                    {
+                        self.preferences.launch_at_login = previous.launch_at_login;
+                        self.message = err.to_string();
+                    }
+                }
+                if previous.launch_at_login != self.preferences.launch_at_login
+                    || previous.silent_start != self.preferences.silent_start
+                    || previous.auto_start_service != self.preferences.auto_start_service
+                {
+                    if let Err(err) = self.preferences.save() {
+                        self.message = err.to_string();
+                    }
+                }
+                ui.separator();
                 ui.label(RichText::new(tr("Updates", "版本更新")).size(19.0).strong());
                 ui.checkbox(
                     &mut self.preferences.auto_update,
@@ -980,14 +1224,14 @@ impl Desktop {
                         self.update_message = err.to_string();
                     }
                     if self.preferences.auto_update {
-                        self.update_checked = None;
+                        let _ = self.update_request.send(());
                     }
                 }
                 ui.horizontal(|ui| {
                     ui.label(format!("v{VERSION}"));
                     if ui
                         .add_enabled(
-                            !self.update_checking && self.update_pending.is_none(),
+                            !self.update_checking,
                             egui::Button::new(tr("Check for updates", "检查更新")),
                         )
                         .clicked()
@@ -1017,14 +1261,15 @@ impl Desktop {
                             ui.end_row();
                             ui.label(tr("Codex executable", "Codex 程序路径"));
                             ui.add(
-                                egui::TextEdit::singleline(&mut self.codex).desired_width(360.0),
+                                egui::TextEdit::singleline(&mut self.codex)
+                                    .desired_width(ui.available_width().clamp(160.0, 340.0)),
                             );
                             ui.end_row();
                             ui.label(tr("Codex model", "Codex 模型"));
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.model)
                                     .hint_text(tr("Use Codex default", "使用 Codex 默认模型"))
-                                    .desired_width(360.0),
+                                    .desired_width(ui.available_width().clamp(160.0, 340.0)),
                             );
                             ui.end_row();
                             ui.label(tr("Concurrent requests", "并发请求数"));
@@ -1056,35 +1301,35 @@ impl Desktop {
                 });
             });
         self.settings_open = open;
+        self.settings_active.store(open, Ordering::Release);
     }
 
     fn card(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
-        egui::Frame::new()
-            .fill(if ui.visuals().dark_mode {
-                Color32::from_rgb(25, 35, 49)
-            } else {
-                Color32::WHITE
-            })
-            .stroke(egui::Stroke::new(
-                1.0_f32,
-                if ui.visuals().dark_mode {
-                    Color32::from_rgb(43, 56, 72)
-                } else {
-                    Color32::from_rgb(211, 220, 230)
-                },
-            ))
-            .corner_radius(12)
-            .inner_margin(18)
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                content(ui);
-            });
+        glass_frame(ui.visuals().dark_mode).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            content(ui);
+        });
     }
 }
 
 impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.tray_events(ctx);
+        if self.startup_service && !self.busy {
+            self.startup_service = false;
+            self.action(ctx, "start");
+        }
+        if self.start_hidden {
+            self.start_hidden = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+        if ctx.input(|i| i.viewport().minimized.unwrap_or(false)) {
+            self.hidden.store(true, Ordering::Release);
+        } else if ctx.input(|i| i.viewport().focused.unwrap_or(false)) {
+            self.hidden.store(false, Ordering::Release);
+        }
+        self.settings_active
+            .store(self.settings_open, Ordering::Release);
         let mut changed = false;
         while let Ok(activity) = self.activity_rx.try_recv() {
             self.activity = activity;
@@ -1136,13 +1381,14 @@ impl eframe::App for Desktop {
         let color = if ctx.style().visuals.dark_mode {
             color
         } else if color == ACCENT {
-            Color32::from_rgb(24, 135, 91)
+            Color32::from_rgb(63, 95, 14)
         } else {
             color
         };
         self.activity_bar(ctx, status, color);
         egui::CentralPanel::default().show(ctx, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
+            paint_backdrop(ui);
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.add_space(16.0);
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("\u{25c6}").size(29.0).color(ACCENT));
@@ -1162,8 +1408,9 @@ impl eframe::App for Desktop {
                         });
                     });
                     ui.label(RichText::new(self.config.url()).monospace().size(21.0));
-                    ui.horizontal(|ui| {
-                        let start = egui::Button::new(RichText::new(tr("Start", "启动")).color(Color32::from_rgb(16, 40, 33)).strong()).fill(ACCENT);
+                    ui.horizontal_wrapped(|ui| {
+                        let (fill, text) = primary(ui);
+                        let start = egui::Button::new(RichText::new(tr("Start", "启动")).color(text).strong()).fill(fill).corner_radius(18);
                         if ui.add_enabled(!self.busy && self.status != Status::Running, start).clicked() { self.action(ctx, "start"); }
                         if ui.add_enabled(!self.busy && self.status == Status::Running, egui::Button::new(tr("Stop", "停止"))).clicked() { self.action(ctx, "stop"); }
                         if ui.add_enabled(!self.busy && self.status == Status::Missing, egui::Button::new(tr("Install", "安装"))).clicked() { self.action(ctx, "install"); }
@@ -1172,14 +1419,14 @@ impl eframe::App for Desktop {
                 });
                 Self::card(ui, |ui| {
                     ui.label(RichText::new(tr("Connection", "连接信息")).size(19.0).strong());
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(tr("Endpoint", "连接地址"));
                         if ui.button(tr("Copy", "复制")).clicked() { ctx.copy_text(self.config.url()); }
                         if ui.button(tr("Copy Claude settings", "复制 Claude 配置")).clicked() {
                             ctx.copy_text(serde_json::json!({"env":{"ANTHROPIC_BASE_URL":self.config.url(),"ANTHROPIC_AUTH_TOKEN":self.config.key}}).to_string());
                         }
                     });
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(tr("API key", "API 密钥"));
                         ui.add(egui::TextEdit::singleline(self.config.key.get_or_insert_with(random_key)).password(!self.show_key).desired_width(220.0));
                         if ui.button(if self.show_key {tr("Hide", "隐藏")} else {tr("Show", "显示")}).clicked() { self.show_key = !self.show_key; }
@@ -1189,6 +1436,7 @@ impl eframe::App for Desktop {
                 });
                 if self.busy { ui.spinner(); }
                 if !self.message.is_empty() { ui.label(&self.message); }
+                if !self.update_message.is_empty() { ui.label(RichText::new(&self.update_message).small().color(muted(ui))); }
                 ui.label(RichText::new(tr("Closing this window keeps the service available in the tray.", "关闭窗口后，服务继续在托盘运行。")).color(muted(ui)).small());
             });
         });
