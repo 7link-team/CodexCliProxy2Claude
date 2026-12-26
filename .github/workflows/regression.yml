@@ -5,11 +5,11 @@ on:
     inputs:
       previous_version:
         description: Previous published release tag
-        default: v0.2.4
+        default: v0.2.5
         required: true
       expected_version:
         description: Expected latest published release tag
-        default: v0.2.5
+        default: v0.2.6
         required: true
   push:
     branches: ['qa/**']
@@ -47,8 +47,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       TARGET: ${{ matrix.target }}
-      PREVIOUS_VERSION: ${{ inputs.previous_version || 'v0.2.4' }}
-      EXPECTED_VERSION: ${{ inputs.expected_version || 'v0.2.5' }}
+      PREVIOUS_VERSION: ${{ inputs.previous_version || 'v0.2.5' }}
+      EXPECTED_VERSION: ${{ inputs.expected_version || 'v0.2.6' }}
       PYTHONUNBUFFERED: '1'
     steps:
       - uses: actions/checkout@v4

@@ -8,6 +8,7 @@ use std::{
 use uuid::Uuid;
 
 pub mod metrics;
+mod model_catalog;
 mod proxy;
 #[cfg(feature = "desktop")]
 pub mod service;

@@ -35,7 +35,11 @@ export ANTHROPIC_AUTH_TOKEN=my-local-key
 claude
 ```
 
-先安装并登录 Codex CLI，可用 `codex login`。代理默认使用 Codex 配置中的模型，通过 `--model` 指定实际 Codex 模型。Claude 客户端的 model 字段为兼容标识。
+先安装并登录 Codex CLI，可用 `codex login`。模型列表读取本机 Codex 的可用模型。代理未配置固定模型时，客户端可通过 `model` 选择列表中的 Codex 模型，原有 Claude 别名使用 Codex 默认值。CLI 的 `--model` 和桌面设置中的模型字段可以固定后端模型。
+
+Claude Code 可用 `/model` 或 `ANTHROPIC_MODEL` 选择模型。已设置的 `ANTHROPIC_MODEL` 会覆盖为新会话保存的默认模型。客户端工具的授权由 Claude Code 管理。代理调用 Codex 时使用只读沙箱，并关闭非交互进程的审批提示。Codex 自身的默认配置可通过代理服务运行用户的 `$CODEX_HOME/config.toml` 管理，未设置 `CODEX_HOME` 时使用该用户的 `~/.codex/config.toml`。
+
+客户端可在 Codex 模型 ID 后附加 `[1m]`。代理按原始模型 ID 查找并调用 Codex，实际上下文容量由 Codex 决定。序列化后的提示词超过 1,048,576 字符时，接口返回 HTTP 400。可在 Claude Code 中使用 `/compact` 或开启新会话。
 
 ## 桌面版
 
@@ -77,6 +81,7 @@ Windows 双击 target/release/codex-proxy-desktop.exe。macOS / Linux 运行 tar
 - GET /health
 - GET /metrics (authenticated; per-process request and usage statistics)
 - GET /v1/models
+- GET /v1/models/{model_id}
 - POST /v1/messages
 - POST /v1/messages/count_tokens
 
